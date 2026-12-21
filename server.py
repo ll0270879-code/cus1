@@ -6,7 +6,7 @@ import os
 app = Flask(__name__)
 CORS(app)
 
-DB_PATH = os.path.join(os.path.dirname(__file__), 'dotify.db')
+DB_PATH = os.path.join(os.path.dirname(__file__) or '.', 'dotify.db')
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
@@ -68,9 +68,12 @@ def init_db():
     conn.commit()
     conn.close()
 
+# Вызываем init_db() СРАЗУ при импорте модуля (не только при __main__)
+init_db()
+
 @app.route('/')
 def index():
-    return jsonify({'status': 'ok', 'service': 'dotify-server'})
+    return jsonify({'status': 'ok', 'service': 'kuscat-server'})
 
 @app.route('/auth/register', methods=['POST'])
 def register():
@@ -203,6 +206,5 @@ def sync():
     })
 
 if __name__ == '__main__':
-    init_db()
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port, debug=False)
