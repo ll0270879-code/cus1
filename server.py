@@ -10,7 +10,6 @@ log = logging.getLogger(__name__)
 app = Flask(__name__)
 CORS(app)
 
-# /tmp гарантированно доступен для записи на Render
 DB_PATH = '/tmp/dotify.db'
 log.info(f"DB path: {DB_PATH}")
 
@@ -93,7 +92,7 @@ def init_db():
     conn.close()
     log.info("Database initialized successfully")
 
-# Инициализация при загрузке
+# ВАЖНО: вызываем при импорте, не только при прямом запуске
 init_db()
 
 @app.route('/')
@@ -102,7 +101,7 @@ def index():
 
 @app.route('/auth/register', methods=['POST'])
 def register():
-    init_db()  # На всякий случай
+    init_db()
     data = request.json
     username = data.get('username')
     password = data.get('password')
