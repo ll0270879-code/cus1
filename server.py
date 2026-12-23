@@ -78,6 +78,9 @@ def init_db():
     conn.commit()
     conn.close()
 
+# Вызываем при импорте (нужно для gunicorn на Render)
+init_db()
+
 @app.route('/')
 def index():
     return jsonify({'status': 'ok', 'service': 'kuscat-server'})
@@ -246,6 +249,5 @@ def sync():
     })
 
 if __name__ == '__main__':
-    init_db()
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port, debug=False)
