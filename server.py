@@ -2,101 +2,107 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 import sqlite3
 import os
+import logging
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
 
 app = Flask(__name__)
 CORS(app)
 
-# Путь к БД — текущая рабочая директория (гарантированно доступна на Render)
-DB_PATH = os.path.join(os.getcwd(), 'dotify.db')
+# /tmp гарантированно доступен для записи на Render
+DB_PATH = '/tmp/dotify.db'
+log.info(f"DB path: {DB_PATH}")
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
-def ensure_tables():
-    """Создаёт таблицы если их нет. Вызывается перед каждым запросом."""
-    try:
-        conn = get_db()
-        conn.executescript('''
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT UNIQUE NOT NULL,
-                password TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS tracks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                artist TEXT NOT NULL,
-                duration INTEGER,
-                cover_url TEXT,
-                audio_url TEXT,
-                source TEXT
-            );
-            CREATE TABLE IF NOT EXISTS playlists (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (user_id) REFERENCES users(id)
-            );
-            CREATE TABLE IF NOT EXISTS playlist_tracks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                playlist_id INTEGER NOT NULL,
-                track_id INTEGER NOT NULL,
-                position INTEGER,
-                FOREIGN KEY (playlist_id) REFERENCES playlists(id),
-                FOREIGN KEY (track_id) REFERENCES tracks(id)
-            );
-            CREATE TABLE IF NOT EXISTS favorites (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                track_id INTEGER NOT NULL,
-                added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (user_id) REFERENCES users(id),
-                FOREIGN KEY (track_id) REFERENCES tracks(id),
-                UNIQUE(user_id, track_id)
-            );
-            CREATE TABLE IF NOT EXISTS downloads (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                track_id INTEGER NOT NULL,
-                local_path TEXT,
-                downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (user_id) REFERENCES users(id),
-                FOREIGN KEY (track_id) REFERENCES tracks(id),
-                UNIQUE(user_id, track_id)
-            );
-            CREATE TABLE IF NOT EXISTS subscribed_artists (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                artist_id TEXT NOT NULL,
-                artist_name TEXT NOT NULL,
-                artist_image TEXT,
-                subscribed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (user_id) REFERENCES users(id),
-                UNIQUE(user_id, artist_id)
-            );
-        ''')
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        print(f"DB init error: {e}")
+def init_db():
+    log.info("Initializing database...")
+    conn = get_db()
+    cursor = conn.cursor()
+    
+    cursor.execute('''CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE NOT NULL,
+        password TEXT NOT NULL
+    )''')
+    log.info("Table users: OK")
+    
+    cursor.execute('''CREATE TABLE IF NOT EXISTS tracks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        artist TEXT NOT NULL,
+        duration INTEGER,
+        cover_url TEXT,
+        audio_url TEXT,
+        source TEXT
+    )''')
+    log.info("Table tracks: OK")
+    
+    cursor.execute('''CREATE TABLE IF NOT EXISTS playlists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )''')
+    log.info("Table playlists: OK")
+    
+    cursor.execute('''CREATE TABLE IF NOT EXISTS playlist_tracks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playlist_id INTEGER NOT NULL,
+        track_id INTEGER NOT NULL,
+        position INTEGER
+    )''')
+    log.info("Table playlist_tracks: OK")
+    
+    cursor.execute('''CREATE TABLE IF NOT EXISTS favorites (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        track_id INTEGER NOT NULL,
+        added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(user_id, track_id)
+    )''')
+    log.info("Table favorites: OK")
+    
+    cursor.execute('''CREATE TABLE IF NOT EXISTS downloads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        track_id INTEGER NOT NULL,
+        local_path TEXT,
+        downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(user_id, track_id)
+    )''')
+    log.info("Table downloads: OK")
+    
+    cursor.execute('''CREATE TABLE IF NOT EXISTS subscribed_artists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        artist_id TEXT NOT NULL,
+        artist_name TEXT NOT NULL,
+        artist_image TEXT,
+        subscribed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(user_id, artist_id)
+    )''')
+    log.info("Table subscribed_artists: OK")
+    
+    conn.commit()
+    conn.close()
+    log.info("Database initialized successfully")
 
-# Вызываем при импорте
-ensure_tables()
-
-# И перед каждым запросом (на случай если при импорте не сработало)
-@app.before_request
-def before_request():
-    ensure_tables()
+# Инициализация при загрузке
+init_db()
 
 @app.route('/')
 def index():
-    return jsonify({'status': 'ok', 'service': 'kuscat-server'})
+    return jsonify({'status': 'ok', 'service': 'kuscat-server', 'db_exists': os.path.exists(DB_PATH)})
 
 @app.route('/auth/register', methods=['POST'])
 def register():
+    init_db()  # На всякий случай
     data = request.json
     username = data.get('username')
     password = data.get('password')
@@ -114,6 +120,7 @@ def register():
 
 @app.route('/auth/login', methods=['POST'])
 def login():
+    init_db()
     data = request.json
     username = data.get('username')
     password = data.get('password')
@@ -134,6 +141,7 @@ def search_tracks():
 
 @app.route('/favorites/add', methods=['POST'])
 def add_favorite():
+    init_db()
     data = request.json
     conn = get_db()
     try:
@@ -172,6 +180,7 @@ def list_playlists():
 
 @app.route('/playlists/create', methods=['POST'])
 def create_playlist():
+    init_db()
     data = request.json
     conn = get_db()
     cursor = conn.execute('INSERT INTO playlists (user_id, name) VALUES (?, ?)', (data['user_id'], data['name']))
@@ -192,6 +201,7 @@ def add_track_to_playlist():
 
 @app.route('/downloads/add', methods=['POST'])
 def add_download():
+    init_db()
     data = request.json
     conn = get_db()
     try:
@@ -213,6 +223,7 @@ def list_downloads():
 
 @app.route('/artists/subscribe', methods=['POST'])
 def subscribe_artist():
+    init_db()
     data = request.json
     conn = get_db()
     try:
