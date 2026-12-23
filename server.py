@@ -11,103 +11,47 @@ app = Flask(__name__)
 CORS(app)
 
 DB_PATH = '/tmp/dotify.db'
-log.info(f"DB path: {DB_PATH}")
 
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 def init_db():
-    log.info("Initializing database...")
-    conn = get_db()
-    cursor = conn.cursor()
-    
-    cursor.execute('''CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT UNIQUE NOT NULL,
-        password TEXT NOT NULL
-    )''')
-    log.info("Table users: OK")
-    
-    cursor.execute('''CREATE TABLE IF NOT EXISTS tracks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL,
-        artist TEXT NOT NULL,
-        duration INTEGER,
-        cover_url TEXT,
-        audio_url TEXT,
-        source TEXT
-    )''')
-    log.info("Table tracks: OK")
-    
-    cursor.execute('''CREATE TABLE IF NOT EXISTS playlists (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )''')
-    log.info("Table playlists: OK")
-    
-    cursor.execute('''CREATE TABLE IF NOT EXISTS playlist_tracks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        playlist_id INTEGER NOT NULL,
-        track_id INTEGER NOT NULL,
-        position INTEGER
-    )''')
-    log.info("Table playlist_tracks: OK")
-    
-    cursor.execute('''CREATE TABLE IF NOT EXISTS favorites (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        track_id INTEGER NOT NULL,
-        added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(user_id, track_id)
-    )''')
-    log.info("Table favorites: OK")
-    
-    cursor.execute('''CREATE TABLE IF NOT EXISTS downloads (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        track_id INTEGER NOT NULL,
-        local_path TEXT,
-        downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(user_id, track_id)
-    )''')
-    log.info("Table downloads: OK")
-    
-    cursor.execute('''CREATE TABLE IF NOT EXISTS subscribed_artists (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        artist_id TEXT NOT NULL,
-        artist_name TEXT NOT NULL,
-        artist_image TEXT,
-        subscribed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(user_id, artist_id)
-    )''')
-    log.info("Table subscribed_artists: OK")
-    
-    conn.commit()
-    conn.close()
-    log.info("Database initialized successfully")
+    try:
+        conn = get_db()
+        c = conn.cursor()
+        c.execute('''CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL, password TEXT NOT NULL)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS tracks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, artist TEXT NOT NULL, duration INTEGER, cover_url TEXT, audio_url TEXT, source TEXT)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS playlist_tracks (id INTEGER PRIMARY KEY AUTOINCREMENT, playlist_id INTEGER NOT NULL, track_id INTEGER NOT NULL, position INTEGER)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS favorites (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, track_id INTEGER NOT NULL, added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_id, track_id))''')
+        c.execute('''CREATE TABLE IF NOT EXISTS downloads (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, track_id INTEGER NOT NULL, local_path TEXT, downloaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_id, track_id))''')
+        c.execute('''CREATE TABLE IF NOT EXISTS subscribed_artists (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, artist_id TEXT NOT NULL, artist_name TEXT NOT NULL, artist_image TEXT, subscribed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(user_id, artist_id))''')
+        conn.commit()
+        conn.close()
+        log.info("DB tables ready")
+    except Exception as e:
+        log.error(f"init_db error: {e}")
 
-# ВАЖНО: вызываем при импорте, не только при прямом запуске
+# Вызываем при импорте — таблицы создаются сразу
 init_db()
 
 @app.route('/')
 def index():
-    return jsonify({'status': 'ok', 'service': 'kuscat-server', 'db_exists': os.path.exists(DB_PATH)})
+    return jsonify({'status': 'ok', 'db': os.path.exists(DB_PATH)})
 
 @app.route('/auth/register', methods=['POST'])
 def register():
     init_db()
-    data = request.json
-    username = data.get('username')
-    password = data.get('password')
-    if not username or not password:
-        return jsonify({'ok': False, 'error': 'username и password обязательны'}), 400
     try:
+        data = request.json
+        if not data:
+            return jsonify({'ok': False, 'error': 'Пустое тело'}), 400
+        username = data.get('username')
+        password = data.get('password')
+        if not username or not password:
+            return jsonify({'ok': False, 'error': 'username и password обязательны'}), 400
         conn = get_db()
         cursor = conn.execute('INSERT INTO users (username, password) VALUES (?, ?)', (username, password))
         conn.commit()
@@ -116,19 +60,26 @@ def register():
         return jsonify({'ok': True, 'user_id': user_id})
     except sqlite3.IntegrityError:
         return jsonify({'ok': False, 'error': 'username уже занят'}), 409
+    except Exception as e:
+        log.error(f"Register error: {e}")
+        return jsonify({'ok': False, 'error': str(e)}), 500
 
 @app.route('/auth/login', methods=['POST'])
 def login():
     init_db()
-    data = request.json
-    username = data.get('username')
-    password = data.get('password')
-    conn = get_db()
-    user = conn.execute('SELECT id FROM users WHERE username=? AND password=?', (username, password)).fetchone()
-    conn.close()
-    if user:
-        return jsonify({'ok': True, 'user_id': user['id']})
-    return jsonify({'ok': False, 'error': 'неверный логин или пароль'}), 401
+    try:
+        data = request.json
+        username = data.get('username')
+        password = data.get('password')
+        conn = get_db()
+        user = conn.execute('SELECT id FROM users WHERE username=? AND password=?', (username, password)).fetchone()
+        conn.close()
+        if user:
+            return jsonify({'ok': True, 'user_id': user['id']})
+        return jsonify({'ok': False, 'error': 'неверный логин или пароль'}), 401
+    except Exception as e:
+        log.error(f"Login error: {e}")
+        return jsonify({'ok': False, 'error': str(e)}), 500
 
 @app.route('/tracks/search', methods=['GET'])
 def search_tracks():
@@ -141,16 +92,18 @@ def search_tracks():
 @app.route('/favorites/add', methods=['POST'])
 def add_favorite():
     init_db()
-    data = request.json
-    conn = get_db()
     try:
+        data = request.json
+        conn = get_db()
         conn.execute('INSERT INTO favorites (user_id, track_id) VALUES (?, ?)', (data['user_id'], data['track_id']))
         conn.commit()
         conn.close()
         return jsonify({'ok': True})
     except sqlite3.IntegrityError:
-        conn.close()
         return jsonify({'ok': False, 'error': 'уже в избранном'}), 409
+    except Exception as e:
+        log.error(f"Add favorite error: {e}")
+        return jsonify({'ok': False, 'error': str(e)}), 500
 
 @app.route('/favorites/remove', methods=['POST'])
 def remove_favorite():
@@ -201,16 +154,18 @@ def add_track_to_playlist():
 @app.route('/downloads/add', methods=['POST'])
 def add_download():
     init_db()
-    data = request.json
-    conn = get_db()
     try:
+        data = request.json
+        conn = get_db()
         conn.execute('INSERT INTO downloads (user_id, track_id) VALUES (?, ?)', (data['user_id'], data['track_id']))
         conn.commit()
         conn.close()
         return jsonify({'ok': True})
     except sqlite3.IntegrityError:
-        conn.close()
         return jsonify({'ok': False, 'error': 'уже скачано'}), 409
+    except Exception as e:
+        log.error(f"Download error: {e}")
+        return jsonify({'ok': False, 'error': str(e)}), 500
 
 @app.route('/downloads/list', methods=['GET'])
 def list_downloads():
@@ -223,17 +178,19 @@ def list_downloads():
 @app.route('/artists/subscribe', methods=['POST'])
 def subscribe_artist():
     init_db()
-    data = request.json
-    conn = get_db()
     try:
+        data = request.json
+        conn = get_db()
         conn.execute('INSERT INTO subscribed_artists (user_id, artist_id, artist_name, artist_image) VALUES (?, ?, ?, ?)',
                      (data['user_id'], data['artist_id'], data['artist_name'], data.get('artist_image', '')))
         conn.commit()
         conn.close()
         return jsonify({'ok': True})
     except sqlite3.IntegrityError:
-        conn.close()
         return jsonify({'ok': False, 'error': 'уже подписан'}), 409
+    except Exception as e:
+        log.error(f"Subscribe error: {e}")
+        return jsonify({'ok': False, 'error': str(e)}), 500
 
 @app.route('/artists/unsubscribe', methods=['POST'])
 def unsubscribe_artist():
@@ -254,6 +211,7 @@ def list_subscribed_artists():
 
 @app.route('/sync', methods=['GET'])
 def sync():
+    init_db()
     user_id = request.args.get('user_id')
     conn = get_db()
     favorites = conn.execute('SELECT track_id FROM favorites WHERE user_id=?', (user_id,)).fetchall()
